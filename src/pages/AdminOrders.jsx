@@ -80,14 +80,8 @@ const getLegacyDiscountAmount = (subtotal, discountCode) => {
     : 0;
 };
 
-const processOrderItems = (orderItems = []) =>
-  (Array.isArray(orderItems) ? orderItems : []).map((item) => {
-    // Checkout stores the final unit price and offer details on each order item.
-    // Keep compatibility with older orders that only contain price/discount_price.
-    const isFree =
-      item.is_free === true || item.is_free === 1 || item.is_free === "1" ||
-      String(item.is_free).toLowerCase() === "true";
-
+const processOrderItems = (orderItems = []) => {
+  const sourceItems = (Array.isArray(orderItems) ? orderItems : []).map((item) => {
     const originalPriceValue = Number(
       item.original_price ?? item.price ?? item.discount_price ?? 0
     );
@@ -95,34 +89,105 @@ const processOrderItems = (orderItems = []) =>
       ? originalPriceValue
       : 0;
 
-    const savedFinalPrice = Number(
-      item.unit_price_after_discount ?? item.final_price ??
-      (item.discount_price ?? item.price ?? 0)
-    );
-    // A free item must always display as 0, even if an older payload contains
-    // its original price in the final-price field.
-    const finalPrice = isFree
-      ? 0
-      : Number.isFinite(savedFinalPrice)
-        ? savedFinalPrice
-        : 0;
+    const savedIsFree =
+      item.is_free === true ||
+      item.is_free === 1 ||
+      item.is_free === "1" ||
+      String(item.is_free).toLowerCase() === "true";
 
-    const savedDiscount = Number(item.discount_amount);
-    const discountAmount = Number.isFinite(savedDiscount)
-      ? savedDiscount
-      : Math.max(originalPrice - finalPrice, 0);
+    const savedFinalValue = Number(
+      item.unit_price_after_discount ?? item.final_price ?? item.discount_price ?? originalPrice
+    );
+    const savedFinalPrice = savedIsFree
+      ? 0
+      : Number.isFinite(savedFinalValue)
+        ? savedFinalValue
+        : originalPrice;
 
     return {
       ...item,
       name: item.product_name || item.name || `Product #${item.product_id}`,
-      final_price: finalPrice,
       original_price: originalPrice,
-      discount_amount: discountAmount,
-      is_free: isFree,
-      offer_label: item.offer_label || item.offer_name || (isFree ? "FREE PIECE" : ""),
+      final_price: savedFinalPrice,
+      discount_amount: Number.isFinite(Number(item.discount_amount))
+        ? Number(item.discount_amount)
+        : Math.max(originalPrice - savedFinalPrice, 0),
+      is_free: savedIsFree,
+      offer_label: item.offer_label || item.offer_name || "",
       quantity: Math.max(Number(item.quantity) || 1, 1),
     };
   });
+
+  // If checkout metadata exists, display the exact saved result.
+  // Otherwise calculate the promotion in the admin frontend from the actual
+  // ordered products and quantities; no products are created or duplicated.
+  const hasSavedOfferData = sourceItems.some(
+    (item) =>
+      item.offer_label ||
+      item.offer_name ||
+      item.is_free === true ||
+      item.is_free === 1 ||
+      item.is_free === "1" ||
+      item.unit_price_after_discount !== undefined
+  );
+
+  if (hasSavedOfferData) {
+    return sourceItems.flatMap((item) =>
+      Array.from({ length: item.quantity }, () => ({ ...item, quantity: 1 }))
+    );
+  }
+
+  const units = sourceItems.flatMap((item, itemIndex) =>
+    Array.from({ length: item.quantity }, (_, unitIndex) => ({
+      ...item,
+      quantity: 1,
+      _sourceIndex: itemIndex,
+      _unitIndex: unitIndex,
+      final_price: item.original_price,
+      discount_amount: 0,
+      is_free: false,
+      offer_label: "",
+    }))
+  );
+
+  const cartQuantity = units.length;
+  let freeQuantity = 0;
+  let offerLabel = "";
+  let halfOff = false;
+
+  if (cartQuantity === 3) {
+    halfOff = true;
+    offerLabel = "BUY 2, GET 50% OFF YOUR 3RD PIECE!";
+  } else if (cartQuantity === 4) {
+    freeQuantity = 1;
+    offerLabel = "BUY 3, GET 1 FREE!";
+  } else if (cartQuantity >= 5) {
+    freeQuantity = Math.floor((cartQuantity + 2) / 3);
+    offerLabel = `BUY ${cartQuantity}, GET ${freeQuantity} FREE!`;
+  }
+
+  const cheapestFirst = [...units].sort(
+    (a, b) => a.original_price - b.original_price ||
+      a._sourceIndex - b._sourceIndex ||
+      a._unitIndex - b._unitIndex
+  );
+
+  if (halfOff && cheapestFirst[0]) {
+    const target = cheapestFirst[0];
+    target.final_price = target.original_price * 0.5;
+    target.discount_amount = target.original_price - target.final_price;
+    target.offer_label = offerLabel;
+  } else if (freeQuantity > 0) {
+    cheapestFirst.slice(0, freeQuantity).forEach((target) => {
+      target.final_price = 0;
+      target.discount_amount = target.original_price;
+      target.is_free = true;
+      target.offer_label = offerLabel;
+    });
+  }
+
+  return units.map(({ _sourceIndex, _unitIndex, ...item }) => item);
+};
 
 const getOrderTotals = (order) => {
   const processedItems = processOrderItems(order.items);
