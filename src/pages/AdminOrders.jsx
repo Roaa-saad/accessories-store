@@ -82,50 +82,73 @@ const getLegacyDiscountAmount = (subtotal, discountCode) => {
 
 const processOrderItems = (orderItems = []) =>
   orderItems.map((item) => {
-    const price =
-      item.discount_price && item.discount_price > 0
-        ? item.discount_price
-        : Number(item.price || 0);
+    // New checkout payloads save the final unit price in
+    // unit_price_after_discount. Older orders may only have price/discount_price.
+    const isFree = item.is_free === true || item.is_free === 1 || item.is_free === "true";
+
+    const originalPrice = Number(
+      item.original_price ??
+        item.price ??
+        item.discount_price ??
+        0
+    );
+
+    const finalPrice = Number(
+      item.unit_price_after_discount ??
+        item.final_price ??
+        (isFree ? 0 : item.discount_price ?? item.price ?? 0)
+    );
 
     return {
       ...item,
       name: item.product_name || item.name || `Product #${item.product_id}`,
-      final_price: price,
-      original_price: price,
-      quantity: item.quantity || 1,
+      final_price: Number.isFinite(finalPrice) ? finalPrice : 0,
+      original_price: Number.isFinite(originalPrice) ? originalPrice : 0,
+      discount_amount: Number(
+        item.discount_amount ?? Math.max(originalPrice - finalPrice, 0)
+      ),
+      is_free: isFree,
+      quantity: Math.max(Number(item.quantity) || 1, 1),
     };
   });
 
 const getOrderTotals = (order) => {
   const processedItems = processOrderItems(order.items);
   const calculatedSubtotal = processedItems.reduce(
-    (sum, item) => sum + item.final_price * item.quantity,
+    (sum, item) =>
+      sum + Number(item.final_price || 0) * Number(item.quantity || 1),
     0
   );
 
-  const subtotal =
+  const subtotalValue =
     order.subtotal_amount !== null && order.subtotal_amount !== undefined
       ? Number(order.subtotal_amount)
       : calculatedSubtotal;
+  const subtotal = Number.isFinite(subtotalValue) ? subtotalValue : calculatedSubtotal;
 
-  const discountAmount =
+  const discountValue =
     order.discount_amount !== null && order.discount_amount !== undefined
       ? Number(order.discount_amount)
       : getLegacyDiscountAmount(subtotal, order.discount_code);
+  const discountAmount = Number.isFinite(discountValue) ? discountValue : 0;
 
   const subtotalAfterDiscount = Math.max(subtotal - discountAmount, 0);
 
-  const shippingAmount =
+  const shippingValue =
     order.shipping_amount !== null && order.shipping_amount !== undefined
       ? Number(order.shipping_amount)
       : subtotalAfterDiscount >= 900
         ? 0
         : getShippingCost(order.customer_city);
+  const shippingAmount = Number.isFinite(shippingValue) ? shippingValue : 0;
 
-  const totalAmount =
+  const totalValue =
     order.total_amount !== null && order.total_amount !== undefined
       ? Number(order.total_amount)
       : subtotalAfterDiscount + shippingAmount;
+  const totalAmount = Number.isFinite(totalValue)
+    ? totalValue
+    : subtotalAfterDiscount + shippingAmount;
 
   return {
     processedItems,

@@ -7,8 +7,24 @@ import { useCart } from "../context/CartContext";
 const BUY_X_GET_Y = {
   enabled: true,
   offers: [
-    { buyQuantity: 4, freeQuantity: 1 },
-    { buyQuantity: 7, freeQuantity: 2 },
+    {
+      name: "BUY 2, GET 50% OFF YOUR 3RD PIECE!",
+      groupSize: 3,
+      discountPercent: 50,
+      freeQuantity: 0,
+    },
+    {
+      name: "BUY 3, GET 1 FREE!",
+      groupSize: 4,
+      discountPercent: 0,
+      freeQuantity: 1,
+    },
+    {
+      name: "BUY 5, GET 2 FREE!",
+      groupSize: 7,
+      discountPercent: 0,
+      freeQuantity: 2,
+    },
   ],
 };
 const Cart = () => {
@@ -224,28 +240,25 @@ else if (city === "Alexandria") {
       return;
     }
 
-const groupedItems = {};processedItems.forEach(item => {
-  const key = `${item.product_id}_${item.final_price}`;
+const groupedItems = {};
 
-  if (!groupedItems[key]) {
-    groupedItems[key] = {
-      product_id: item.product_id,
+    processedItems.forEach((item) => {
+      const key = `${item.product_id}_${item.final_price}_${item.is_free}`;
 
-      unit_price_after_discount: item.final_price,
+      if (!groupedItems[key]) {
+        groupedItems[key] = {
+          product_id: item.product_id,
+          unit_price_after_discount: item.final_price,
+          quantity: 0,
+          is_free: item.is_free || false,
+          discount_amount: item.discount_amount || 0,
+          total_price_after_discount: 0,
+        };
+      }
 
-      quantity: 0,
-      is_free: item.is_free || false,
-
-      discount_amount: item.discount_amount || 0,
-
-      total_price_after_discount: 0
-    };
-  }
-
-  groupedItems[key].quantity += 1;
-
-  groupedItems[key].total_price_after_discount += item.final_price;
-});
+      groupedItems[key].quantity += 1;
+      groupedItems[key].total_price_after_discount += item.final_price;
+    });
 
 const checkoutFingerprint = JSON.stringify({
   name: form.name.trim(),
@@ -313,26 +326,93 @@ try {
   };
 
   const processCartWithFreeItems = () => {
-  let items = [];
+    const items = [];
 
-  cart.forEach(item => {
-    const price =
-      item.discount_price && item.discount_price > 0
-        ? item.discount_price
-        : item.price;
+    // Expand cart quantities so each piece can receive its own offer price.
+    cart.forEach((item) => {
+      const price =
+        item.discount_price && Number(item.discount_price) > 0
+          ? Number(item.discount_price)
+          : Number(item.price);
 
-    for (let i = 0; i < item.quantity; i++) {
-      items.push({
-        ...item,
-        original_price: price,
-        final_price: price,
-        discount_amount: 0
-      });
+      for (let i = 0; i < Number(item.quantity || 0); i += 1) {
+        items.push({
+          ...item,
+          original_price: price,
+          final_price: price,
+          discount_amount: 0,
+          is_free: false,
+        });
+      }
+    });
+
+    if (!BUY_X_GET_Y.enabled || items.length === 0) {
+      return items;
     }
-  });
 
-  return items;
-};
+    // Sort cheapest first so the offer is always applied to the cheapest eligible pieces.
+    const sortedItems = items
+      .map((item, index) => ({ ...item, _originalIndex: index }))
+      .sort((a, b) => a.original_price - b.original_price);
+
+    let bestDiscount = 0;
+    let bestAdjustments = new Map();
+
+    // Only one automatic offer is applied: whichever saves the customer the most.
+    BUY_X_GET_Y.offers.forEach((offer) => {
+      let offerDiscount = 0;
+      const adjustments = new Map();
+
+      for (
+        let startIndex = 0;
+        startIndex + offer.groupSize <= sortedItems.length;
+        startIndex += offer.groupSize
+      ) {
+        const group = sortedItems.slice(
+          startIndex,
+          startIndex + offer.groupSize
+        );
+
+        // Free pieces are the cheapest pieces in each qualifying group.
+        for (let freeIndex = 0; freeIndex < offer.freeQuantity; freeIndex += 1) {
+          const item = group[freeIndex];
+          const discount = item.original_price;
+
+          offerDiscount += discount;
+          adjustments.set(item._originalIndex, {
+            final_price: 0,
+            discount_amount: discount,
+            is_free: true,
+          });
+        }
+
+        // For the 50% offer, discount the cheapest piece in each group of three.
+        if (offer.discountPercent > 0) {
+          const item = group[0];
+          const discount =
+            item.original_price * (offer.discountPercent / 100);
+
+          offerDiscount += discount;
+          adjustments.set(item._originalIndex, {
+            final_price: item.original_price - discount,
+            discount_amount: discount,
+            is_free: false,
+          });
+        }
+      }
+
+      if (offerDiscount > bestDiscount) {
+        bestDiscount = offerDiscount;
+        bestAdjustments = adjustments;
+      }
+    });
+
+    return items.map((item, index) => ({
+      ...item,
+      ...(bestAdjustments.get(index) || {}),
+    }));
+  };
+
   // Calculate prices
   const processedItems = useMemo(() => {
     return processCartWithFreeItems();
@@ -342,6 +422,10 @@ try {
 const subtotal = processedItems.reduce((sum, item) => {
   return sum + item.final_price;
 }, 0);
+
+  const automaticOfferDiscount = processedItems.reduce((sum, item) => {
+    return sum + Number(item.discount_amount || 0);
+  }, 0);
 
   const handleApplyCoupon = async () => {
     const code = form.discount_code.trim().toUpperCase();
@@ -451,8 +535,20 @@ const subtotal = processedItems.reduce((sum, item) => {
                       </div>
                     )}
                 </div>
-               
-                
+
+                {automaticOfferDiscount > 0 && (
+                  <div
+                    style={{
+                      marginBottom: "10px",
+                      paddingBottom: "10px",
+                      color: "#2e7d32",
+                      fontSize: "18px",
+                    }}
+                  >
+                    Bundle Offer Discount: -{automaticOfferDiscount.toFixed(2)} EGP
+                  </div>
+                )}
+
                 {discountCodeAmount > 0 && (
                   <div style={{ marginBottom: '10px', paddingBottom: '10px', color: '#d4633f', fontSize: '18px' }}>
                     Discount ({form.discount_code?.toUpperCase()}): -{discountCodeAmount.toFixed(2)} EGP
