@@ -230,7 +230,7 @@ else if (city === "Alexandria") {
 const groupedItems = {};
 
     processedItems.forEach((item) => {
-      const key = `${item.product_id}_${item.original_price}_${item.final_price}_${item.is_free}`;
+      const key = `${item.product_id}_${item.original_price}_${item.final_price}_${item.is_free}_${item.offer_label || ""}`;
 
       if (!groupedItems[key]) {
         groupedItems[key] = {
@@ -317,7 +317,8 @@ try {
   const processCartWithFreeItems = () => {
     const items = [];
 
-    // Expand the customer's cart into individual paid pieces.
+    // Expand the quantities already in the customer's cart into individual pieces.
+    // No extra products are created for the free offer.
     cart.forEach((item) => {
       const price =
         item.discount_price && Number(item.discount_price) > 0
@@ -327,6 +328,7 @@ try {
       for (let i = 0; i < Number(item.quantity || 0); i += 1) {
         items.push({
           ...item,
+          quantity: 1,
           original_price: price,
           final_price: price,
           discount_amount: 0,
@@ -336,88 +338,76 @@ try {
       }
     });
 
-    const paidQuantity = items.length;
+    const cartQuantity = items.length;
 
-    if (!BUY_X_GET_Y.enabled || paidQuantity < 3) {
+    if (!BUY_X_GET_Y.enabled || cartQuantity < 3) {
       return { items, offerMessage: "", automaticOfferDiscount: 0 };
     }
 
-    // The 3-piece and 4-piece offers are exclusive special tiers.
-    // For 5+ paid pieces, free quantities follow the requested progressive tiers.
     let offerMessage = "";
     let freeQuantity = 0;
     let halfOffQuantity = 0;
 
-    if (paidQuantity === 3) {
+    if (cartQuantity === 3) {
       halfOffQuantity = 1;
       offerMessage = "BUY 2, GET 50% OFF YOUR 3RD PIECE!";
-    } else if (paidQuantity === 4) {
+    } else if (cartQuantity === 4) {
       freeQuantity = 1;
       offerMessage = "BUY 3, GET 1 FREE!";
-    } else if (paidQuantity >= 5) {
-      freeQuantity = getProgressiveFreeQuantity(paidQuantity);
-      offerMessage = `BUY ${paidQuantity}, GET ${freeQuantity} FREE!`;
+    } else if (cartQuantity >= 5) {
+      freeQuantity = getProgressiveFreeQuantity(cartQuantity);
+      offerMessage = `BUY ${cartQuantity}, GET ${freeQuantity} FREE!`;
     }
 
-    // Apply the discount/free pieces to the lowest-priced products.
+    // Sort the actual cart pieces by price. The cheapest existing pieces
+    // receive the discount; the same product is never duplicated or invented.
     const sortedItems = items
       .map((item, index) => ({ ...item, _originalIndex: index }))
-      .sort((a, b) => a.original_price - b.original_price);
+      .sort(
+        (a, b) =>
+          a.original_price - b.original_price ||
+          a._originalIndex - b._originalIndex
+      );
 
     let automaticOfferDiscount = 0;
     const adjustments = new Map();
 
     if (halfOffQuantity > 0) {
-      const item = sortedItems[0];
-      if (item) {
-        const discount = item.original_price * 0.5;
+      const discountedItem = sortedItems[0];
+
+      if (discountedItem) {
+        const discount = discountedItem.original_price * 0.5;
         automaticOfferDiscount += discount;
-        adjustments.set(item._originalIndex, {
-          final_price: item.original_price - discount,
+
+        adjustments.set(discountedItem._originalIndex, {
+          final_price: discountedItem.original_price - discount,
           discount_amount: discount,
           is_free: false,
+          offer_label: offerMessage,
         });
       }
     }
 
     if (freeQuantity > 0) {
-      if (paidQuantity === 4) {
-        // With exactly four pieces, one of the four is the free piece.
-        const freeItem = sortedItems[0];
-        if (freeItem) {
-          automaticOfferDiscount += freeItem.original_price;
-          adjustments.set(freeItem._originalIndex, {
-            final_price: 0,
-            discount_amount: freeItem.original_price,
-            is_free: true,
-          });
-        }
-      } else {
-        // For 5+ paid pieces, add the free pieces as separate order/cart lines.
-        // The cheapest selected product is used for each automatically-added free piece.
-        const freeTemplate = sortedItems[0];
-        if (freeTemplate) {
-          for (let i = 0; i < freeQuantity; i += 1) {
-            automaticOfferDiscount += freeTemplate.original_price;
-            items.push({
-              ...freeTemplate,
-              original_price: freeTemplate.original_price,
-              final_price: 0,
-              discount_amount: freeTemplate.original_price,
-              is_free: true,
-              offer_label: offerMessage,
-              quantity: 1,
-              _generatedFreeItem: true,
-            });
-          }
-        }
-      }
+      // Mark each of the cheapest existing cart pieces as free.
+      // Do not clone one product multiple times to represent free pieces.
+      sortedItems.slice(0, freeQuantity).forEach((freeItem) => {
+        automaticOfferDiscount += freeItem.original_price;
+
+        adjustments.set(freeItem._originalIndex, {
+          final_price: 0,
+          discount_amount: freeItem.original_price,
+          is_free: true,
+          offer_label: offerMessage,
+        });
+      });
     }
 
     const processedItems = items.map((item, index) => ({
       ...item,
       ...(adjustments.get(index) || {}),
-      offer_label: offerMessage,
+      // The offer label is attached only to the piece(s) that received it.
+      offer_label: adjustments.get(index)?.offer_label || "",
     }));
 
     return {
@@ -540,14 +530,12 @@ try {
     <div key={index} className="cart-row">
       <CartItem item={item} isFree={item.is_free} />
 
-      {!item.is_free && (
-        <button
-          className="remove-btn"
-          onClick={() => handleRemove(item.product_id)}
-        >
-          Remove
-        </button>
-      )}
+      <button
+        className="remove-btn"
+        onClick={() => handleRemove(item.product_id)}
+      >
+        Remove
+      </button>
     </div>
   ))}
 
