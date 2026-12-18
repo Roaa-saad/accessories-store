@@ -31,12 +31,14 @@ const CartItem = ({ item }) => {
     item.final_price ?? originalPrice
   );
 
-  const isFree = item.is_free === true;
+  const isFree =
+    item.is_free === true ||
+    item.is_free === 1 ||
+    item.is_free === "true";
 
   const hasDiscount = !isFree && finalPrice < originalPrice;
 
-  const offerLabel =
-    item.offer_label || "FREE PIECE";
+  const offerLabel = item.offer_label || "";
 
   return (
     <div
@@ -144,27 +146,15 @@ const CartItem = ({ item }) => {
           )}
         </div>
 
-        {isFree && (
+        {offerLabel && (
           <span
             style={{
               fontSize: "12px",
-              color: "#2e7d32",
+              color: isFree ? "#2e7d32" : "#b08b55",
               fontWeight: 600,
             }}
           >
             🎁 {offerLabel}
-          </span>
-        )}
-
-        {hasDiscount && (
-          <span
-            style={{
-              fontSize: "12px",
-              color: "#b08b55",
-              fontWeight: 600,
-            }}
-          >
-            50% OFF - Special Offer
           </span>
         )}
 
