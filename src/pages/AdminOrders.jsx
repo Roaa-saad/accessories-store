@@ -81,33 +81,45 @@ const getLegacyDiscountAmount = (subtotal, discountCode) => {
 };
 
 const processOrderItems = (orderItems = []) =>
-  orderItems.map((item) => {
-    // New checkout payloads save the final unit price in
-    // unit_price_after_discount. Older orders may only have price/discount_price.
-    const isFree = item.is_free === true || item.is_free === 1 || item.is_free === "true";
+  (Array.isArray(orderItems) ? orderItems : []).map((item) => {
+    // Checkout stores the final unit price and offer details on each order item.
+    // Keep compatibility with older orders that only contain price/discount_price.
+    const isFree =
+      item.is_free === true || item.is_free === 1 || item.is_free === "1" ||
+      String(item.is_free).toLowerCase() === "true";
 
-    const originalPrice = Number(
-      item.original_price ??
-        item.price ??
-        item.discount_price ??
-        0
+    const originalPriceValue = Number(
+      item.original_price ?? item.price ?? item.discount_price ?? 0
     );
+    const originalPrice = Number.isFinite(originalPriceValue)
+      ? originalPriceValue
+      : 0;
 
-    const finalPrice = Number(
-      item.unit_price_after_discount ??
-        item.final_price ??
-        (isFree ? 0 : item.discount_price ?? item.price ?? 0)
+    const savedFinalPrice = Number(
+      item.unit_price_after_discount ?? item.final_price ??
+      (item.discount_price ?? item.price ?? 0)
     );
+    // A free item must always display as 0, even if an older payload contains
+    // its original price in the final-price field.
+    const finalPrice = isFree
+      ? 0
+      : Number.isFinite(savedFinalPrice)
+        ? savedFinalPrice
+        : 0;
+
+    const savedDiscount = Number(item.discount_amount);
+    const discountAmount = Number.isFinite(savedDiscount)
+      ? savedDiscount
+      : Math.max(originalPrice - finalPrice, 0);
 
     return {
       ...item,
       name: item.product_name || item.name || `Product #${item.product_id}`,
-      final_price: Number.isFinite(finalPrice) ? finalPrice : 0,
-      original_price: Number.isFinite(originalPrice) ? originalPrice : 0,
-      discount_amount: Number(
-        item.discount_amount ?? Math.max(originalPrice - finalPrice, 0)
-      ),
+      final_price: finalPrice,
+      original_price: originalPrice,
+      discount_amount: discountAmount,
       is_free: isFree,
+      offer_label: item.offer_label || item.offer_name || (isFree ? "FREE PIECE" : ""),
       quantity: Math.max(Number(item.quantity) || 1, 1),
     };
   });
@@ -203,7 +215,11 @@ const downloadOrdersExcel = (orders) => {
     "Product ID",
     "Product",
     "Quantity",
-    "Unit Price",
+    "Offer",
+    "Free Item",
+    "Original Unit Price",
+    "Unit Discount",
+    "Final Unit Price",
     "Subtotal",
     "Coupon Code",
     "Discount",
@@ -238,6 +254,10 @@ const downloadOrdersExcel = (orders) => {
         item.product_id,
         item.name,
         item.quantity,
+        item.offer_label || "",
+        item.is_free ? "Yes" : "No",
+        item.original_price,
+        item.discount_amount,
         item.final_price,
         totals.subtotal,
         order.discount_code || "",
@@ -256,7 +276,7 @@ const downloadOrdersExcel = (orders) => {
       (row) =>
         `<Row>${row
           .map((value, index) =>
-            [0, 7, 9, 10, 11, 13, 14, 15].includes(index) && value !== ""
+            [0, 7, 9, 12, 13, 14, 15, 17, 18, 19].includes(index) && value !== ""
               ? excelCell(Number(value), "Number")
               : excelCell(value)
           )

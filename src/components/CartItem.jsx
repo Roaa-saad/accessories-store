@@ -33,8 +33,10 @@ const CartItem = ({ item }) => {
 
   const isFree = item.is_free === true;
 
-  const hasDiscount =
-    !isFree && finalPrice < originalPrice;
+  const hasDiscount = !isFree && finalPrice < originalPrice;
+
+  const offerLabel =
+    item.offer_label || "FREE PIECE";
 
   return (
     <div
@@ -150,7 +152,7 @@ const CartItem = ({ item }) => {
               fontWeight: 600,
             }}
           >
-            🎁 Buy X Get Y Offer
+            🎁 {offerLabel}
           </span>
         )}
 

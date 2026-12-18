@@ -8,25 +8,28 @@ const BUY_X_GET_Y = {
   enabled: true,
   offers: [
     {
-      name: "BUY 2, GET 50% OFF YOUR 3RD PIECE!",
-      groupSize: 3,
-      discountPercent: 50,
-      freeQuantity: 0,
+      id: "half-off",
+      type: "half",
+      name: "50% OFF",
     },
     {
-      name: "BUY 3, GET 1 FREE!",
-      groupSize: 4,
-      discountPercent: 0,
-      freeQuantity: 1,
+      id: "buy3-get1",
+      type: "free",
+      name: "FREE",
     },
     {
-      name: "BUY 5, GET 2 FREE!",
-      groupSize: 7,
-      discountPercent: 0,
-      freeQuantity: 2,
+      id: "buy5-get2",
+      type: "progressive-free",
+      name: "FREE",
     },
   ],
 };
+
+// Number of free pieces for the progressive offer:
+// 5-6 paid pieces = 2 free, 7-8 = 3 free, 9-10 = 4 free, etc.
+const getProgressiveFreeQuantity = (paidQuantity) =>
+  paidQuantity >= 5 ? Math.floor((paidQuantity - 1) / 2) : 0;
+
 const Cart = () => {
   const [cart, setCart] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -243,12 +246,14 @@ else if (city === "Alexandria") {
 const groupedItems = {};
 
     processedItems.forEach((item) => {
-      const key = `${item.product_id}_${item.final_price}_${item.is_free}`;
+      const key = `${item.product_id}_${item.original_price}_${item.final_price}_${item.is_free}`;
 
       if (!groupedItems[key]) {
         groupedItems[key] = {
           product_id: item.product_id,
+          original_price: item.original_price,
           unit_price_after_discount: item.final_price,
+          offer_label: item.offer_label || "",
           quantity: 0,
           is_free: item.is_free || false,
           discount_amount: item.discount_amount || 0,
@@ -328,12 +333,12 @@ try {
   const processCartWithFreeItems = () => {
     const items = [];
 
-    // Expand cart quantities so each piece can receive its own offer price.
+    // Expand quantities so each physical piece can receive its own price.
     cart.forEach((item) => {
       const price =
         item.discount_price && Number(item.discount_price) > 0
           ? Number(item.discount_price)
-          : Number(item.price);
+          : Number(item.price || 0);
 
       for (let i = 0; i < Number(item.quantity || 0); i += 1) {
         items.push({
@@ -346,53 +351,75 @@ try {
       }
     });
 
-    if (!BUY_X_GET_Y.enabled || items.length === 0) {
-      return items;
+    const paidQuantity = items.length;
+
+    if (!BUY_X_GET_Y.enabled || paidQuantity === 0) {
+      return { items, offerMessage: "" };
     }
 
-    // Sort cheapest first so the offer is always applied to the cheapest eligible pieces.
+    // Evaluate each offer against the number of pieces in the cart.
+    const offerCandidates = [
+      {
+        id: "half-off",
+        discountedQuantity: Math.floor(paidQuantity / 3),
+        freeQuantity: 0,
+        discountRate: 0.5,
+        message:
+          Math.floor(paidQuantity / 3) > 0
+            ? `BUY ${paidQuantity - Math.floor(paidQuantity / 3)}, GET ${Math.floor(paidQuantity / 3)} AT 50% OFF!`
+            : "",
+      },
+      {
+        id: "buy3-get1",
+        discountedQuantity: 0,
+        freeQuantity: Math.floor(paidQuantity / 3),
+        discountRate: 0,
+        message:
+          Math.floor(paidQuantity / 3) > 0
+            ? `BUY ${paidQuantity}, GET ${Math.floor(paidQuantity / 3)} FREE!`
+            : "",
+      },
+      {
+        id: "buy5-get2",
+        discountedQuantity: 0,
+        freeQuantity: getProgressiveFreeQuantity(paidQuantity),
+        discountRate: 0,
+        message:
+          getProgressiveFreeQuantity(paidQuantity) > 0
+            ? `BUY ${paidQuantity}, GET ${getProgressiveFreeQuantity(paidQuantity)} FREE!`
+            : "",
+      },
+    ];
+
+    // Apply only the offer that gives the customer the greatest saving.
     const sortedItems = items
       .map((item, index) => ({ ...item, _originalIndex: index }))
       .sort((a, b) => a.original_price - b.original_price);
 
+    let bestCandidate = null;
     let bestDiscount = 0;
     let bestAdjustments = new Map();
 
-    // Only one automatic offer is applied: whichever saves the customer the most.
-    BUY_X_GET_Y.offers.forEach((offer) => {
-      let offerDiscount = 0;
+    offerCandidates.forEach((candidate) => {
       const adjustments = new Map();
+      let totalDiscount = 0;
+      const numberOfAffectedPieces =
+        candidate.freeQuantity + candidate.discountedQuantity;
 
-      for (
-        let startIndex = 0;
-        startIndex + offer.groupSize <= sortedItems.length;
-        startIndex += offer.groupSize
-      ) {
-        const group = sortedItems.slice(
-          startIndex,
-          startIndex + offer.groupSize
-        );
+      for (let i = 0; i < numberOfAffectedPieces; i += 1) {
+        const item = sortedItems[i];
+        if (!item) continue;
 
-        // Free pieces are the cheapest pieces in each qualifying group.
-        for (let freeIndex = 0; freeIndex < offer.freeQuantity; freeIndex += 1) {
-          const item = group[freeIndex];
-          const discount = item.original_price;
-
-          offerDiscount += discount;
+        if (i < candidate.freeQuantity) {
+          totalDiscount += item.original_price;
           adjustments.set(item._originalIndex, {
             final_price: 0,
-            discount_amount: discount,
+            discount_amount: item.original_price,
             is_free: true,
           });
-        }
-
-        // For the 50% offer, discount the cheapest piece in each group of three.
-        if (offer.discountPercent > 0) {
-          const item = group[0];
-          const discount =
-            item.original_price * (offer.discountPercent / 100);
-
-          offerDiscount += discount;
+        } else {
+          const discount = item.original_price * candidate.discountRate;
+          totalDiscount += discount;
           adjustments.set(item._originalIndex, {
             final_price: item.original_price - discount,
             discount_amount: discount,
@@ -401,31 +428,41 @@ try {
         }
       }
 
-      if (offerDiscount > bestDiscount) {
-        bestDiscount = offerDiscount;
+      if (totalDiscount > bestDiscount) {
+        bestDiscount = totalDiscount;
+        bestCandidate = candidate;
         bestAdjustments = adjustments;
       }
     });
 
-    return items.map((item, index) => ({
+    const processedItems = items.map((item, index) => ({
       ...item,
       ...(bestAdjustments.get(index) || {}),
+      offer_label: bestCandidate?.message || "",
     }));
+
+    return {
+      items: processedItems,
+      offerMessage: bestCandidate?.message || "",
+      automaticOfferDiscount: bestDiscount,
+    };
   };
 
   // Calculate prices
-  const processedItems = useMemo(() => {
+  const offerResult = useMemo(() => {
     return processCartWithFreeItems();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cart]);
 
-const subtotal = processedItems.reduce((sum, item) => {
-  return sum + item.final_price;
-}, 0);
+  const processedItems = offerResult.items;
 
-  const automaticOfferDiscount = processedItems.reduce((sum, item) => {
-    return sum + Number(item.discount_amount || 0);
+  const subtotal = processedItems.reduce((sum, item) => {
+    return sum + item.final_price;
   }, 0);
+
+  const automaticOfferDiscount = Number(
+    offerResult.automaticOfferDiscount || 0
+  );
 
   const handleApplyCoupon = async () => {
     const code = form.discount_code.trim().toUpperCase();
@@ -494,6 +531,24 @@ const subtotal = processedItems.reduce((sum, item) => {
         ) : (
           <>
             <h1>Your Cart</h1>
+
+            {!loading && offerResult.offerMessage && (
+              <div
+                className="cart-offer-message"
+                style={{
+                  margin: "12px 0 18px",
+                  padding: "12px 16px",
+                  borderRadius: "10px",
+                  background: "#fbf6ef",
+                  color: "#8b6b3f",
+                  textAlign: "center",
+                  fontWeight: 600,
+                  letterSpacing: "0.2px",
+                }}
+              >
+                🎉 {offerResult.offerMessage}
+              </div>
+            )}
 
             {loading && <p>Loading your cart…</p>}
 
