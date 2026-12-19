@@ -8,23 +8,37 @@ const BUY_X_GET_Y = {
   enabled: true,
 };
 
-// Progressive tiers:
-// 7-9 pieces = 2 free, 10-13 = 3 free, 14-18 = 4 free,
-// 19-24 = 5 free, and so on.
-const getProgressiveFreeQuantity = (pieceCount) => {
-  if (pieceCount < 7) return 0;
-
-  let freeQuantity = 2;
-  let nextTierStartsAt = 10;
-  let nextTierStep = 4;
-
-  while (pieceCount >= nextTierStartsAt) {
-    freeQuantity += 1;
-    nextTierStartsAt += nextTierStep;
-    nextTierStep += 1;
+// Offer tiers:
+// 4-6 pieces = Buy 3 Get 1 Free
+// 7-9 pieces = Buy 5 Get 2 Free
+// 10-13 pieces = Buy 7 Get 3 Free
+// 14-18 pieces = Buy 10 Get 4 Free
+// 19-24 pieces = Buy 14 Get 5 Free, and so on.
+const getOfferForQuantity = (pieceCount) => {
+  if (pieceCount >= 4 && pieceCount <= 6) {
+    return { freeQuantity: 1, offerLabel: "BUY 3, GET 1 FREE!" };
   }
 
-  return freeQuantity;
+  if (pieceCount < 7) {
+    return { freeQuantity: 0, offerLabel: "" };
+  }
+
+  let freeQuantity = 2;
+  let tierStartsAt = 7;
+  let tierStep = 3;
+  let buyQuantity = 5;
+
+  while (pieceCount >= tierStartsAt + tierStep) {
+    buyQuantity += freeQuantity;
+    freeQuantity += 1;
+    tierStartsAt += tierStep;
+    tierStep += 1;
+  }
+
+  return {
+    freeQuantity,
+    offerLabel: `BUY ${buyQuantity}, GET ${freeQuantity} FREE!`,
+  };
 };
 
 
@@ -365,12 +379,10 @@ try {
     if (cartQuantity === 3) {
       halfOffQuantity = 1;
       offerMessage = "BUY 2, GET 50% OFF YOUR 3RD PIECE!";
-    } else if (cartQuantity === 4) {
-      freeQuantity = 1;
-      offerMessage = "BUY 3, GET 1 FREE!";
-    } else if (cartQuantity >= 7) {
-      freeQuantity = getProgressiveFreeQuantity(cartQuantity);
-      offerMessage = `BUY ${cartQuantity - freeQuantity}, GET ${freeQuantity} FREE!`;
+    } else if (cartQuantity >= 4) {
+      const offer = getOfferForQuantity(cartQuantity);
+      freeQuantity = offer.freeQuantity;
+      offerMessage = offer.offerLabel;
     }
 
     // Sort the actual cart pieces by price. The cheapest existing pieces
