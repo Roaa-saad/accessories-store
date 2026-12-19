@@ -8,9 +8,24 @@ const BUY_X_GET_Y = {
   enabled: true,
 };
 
-// Progressive tiers: 5-7 pieces = 2 free, 8-10 = 3 free, 11-13 = 4 free, etc.
-const getProgressiveFreeQuantity = (pieceCount) =>
-  pieceCount >= 5 ? Math.floor((pieceCount + 1) / 3) : 0;
+// Progressive tiers:
+// 7-9 pieces = 2 free, 10-13 = 3 free, 14-18 = 4 free,
+// 19-24 = 5 free, and so on.
+const getProgressiveFreeQuantity = (pieceCount) => {
+  if (pieceCount < 7) return 0;
+
+  let freeQuantity = 2;
+  let nextTierStartsAt = 10;
+  let nextTierStep = 4;
+
+  while (pieceCount >= nextTierStartsAt) {
+    freeQuantity += 1;
+    nextTierStartsAt += nextTierStep;
+    nextTierStep += 1;
+  }
+
+  return freeQuantity;
+};
 
 
 const Cart = () => {
@@ -353,7 +368,7 @@ try {
     } else if (cartQuantity === 4) {
       freeQuantity = 1;
       offerMessage = "BUY 3, GET 1 FREE!";
-    } else if (cartQuantity >= 5) {
+    } else if (cartQuantity >= 7) {
       freeQuantity = getProgressiveFreeQuantity(cartQuantity);
       offerMessage = `BUY ${cartQuantity - freeQuantity}, GET ${freeQuantity} FREE!`;
     }
