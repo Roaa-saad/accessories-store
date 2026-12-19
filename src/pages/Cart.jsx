@@ -8,10 +8,9 @@ const BUY_X_GET_Y = {
   enabled: true,
 };
 
-// Exact progressive tiers requested by Lumie:
-// 5-6 paid pieces = 2 free, 7-9 = 3 free, 10-12 = 4 free, etc.
-const getProgressiveFreeQuantity = (paidQuantity) =>
-  paidQuantity >= 5 ? Math.floor((paidQuantity + 2) / 3) : 0;
+// Progressive tiers: 5-7 pieces = 2 free, 8-10 = 3 free, 11-13 = 4 free, etc.
+const getProgressiveFreeQuantity = (pieceCount) =>
+  pieceCount >= 5 ? Math.floor((pieceCount + 1) / 3) : 0;
 
 
 const Cart = () => {
