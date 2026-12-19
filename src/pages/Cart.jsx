@@ -355,7 +355,7 @@ try {
       offerMessage = "BUY 3, GET 1 FREE!";
     } else if (cartQuantity >= 5) {
       freeQuantity = getProgressiveFreeQuantity(cartQuantity);
-      offerMessage = `BUY ${cartQuantity - freeQuantity}, GET ${freeQuantity} FREE!`;
+      offerMessage = `BUY ${cartQuantity}, GET ${freeQuantity} FREE!`;
     }
 
     // Sort the actual cart pieces by price. The cheapest existing pieces
