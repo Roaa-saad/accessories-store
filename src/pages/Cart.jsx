@@ -494,7 +494,7 @@ try {
   const subtotalAfterDiscount = Math.max(subtotal - discountCodeAmount, 0);
   const shippingCharge = form.city ? getShippingCharge() : 0;
   const shippingChargeFinal =
-  subtotalAfterDiscount >= 900 ? 0 : shippingCharge;
+  subtotalAfterDiscount >= 950 ? 0 : shippingCharge;
 
   const grandTotal = subtotalAfterDiscount + shippingChargeFinal;
 

@@ -243,7 +243,7 @@ const getOrderTotals = (order) => {
   const shippingValue =
     order.shipping_amount !== null && order.shipping_amount !== undefined
       ? Number(order.shipping_amount)
-      : subtotalAfterDiscount >= 900
+      : subtotalAfterDiscount >= 950
         ? 0
         : getShippingCost(order.customer_city);
   const shippingAmount = Number.isFinite(shippingValue) ? shippingValue : 0;
