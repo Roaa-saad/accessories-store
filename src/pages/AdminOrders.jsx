@@ -80,7 +80,36 @@ const getLegacyDiscountAmount = (subtotal, discountCode) => {
     : 0;
 };
 
-const processOrderItems = (orderItems = []) => {
+const getOfferForQuantity = (pieceCount) => {
+  if (pieceCount >= 4 && pieceCount <= 6) {
+    return { freeQuantity: 1, offerLabel: "BUY 3, GET 1 FREE!" };
+  }
+
+  if (pieceCount < 7) {
+    return { freeQuantity: 0, offerLabel: "" };
+  }
+
+  let freeQuantity = 2;
+  let tierStartsAt = 7;
+  let tierStep = 3;
+  let buyQuantity = 5;
+
+  while (pieceCount >= tierStartsAt + tierStep) {
+    buyQuantity += freeQuantity;
+    freeQuantity += 1;
+    tierStartsAt += tierStep;
+    tierStep += 1;
+  }
+
+  return {
+    freeQuantity,
+    offerLabel: `BUY ${buyQuantity}, GET ${freeQuantity} FREE!`,
+  };
+};
+
+const processOrderItems = (orderItems = [], orderId = 0) => {
+  const useCurrentCartOffers = Number(orderId) >= 602;
+
   const sourceItems = (Array.isArray(orderItems) ? orderItems : []).map((item) => {
     const originalPriceValue = Number(
       item.original_price ?? item.price ?? item.discount_price ?? 0
@@ -118,9 +147,9 @@ const processOrderItems = (orderItems = []) => {
     };
   });
 
-  // If checkout metadata exists, display the exact saved result.
-  // Otherwise calculate the promotion in the admin frontend from the actual
-  // ordered products and quantities; no products are created or duplicated.
+  // Orders before #602 keep their original saved offer data and legacy display.
+  // Orders #602 onward are recalculated with the exact current Cart offer tiers,
+  // even if older offer metadata was saved on the order item.
   const hasSavedOfferData = sourceItems.some(
     (item) =>
       item.offer_label ||
@@ -131,7 +160,7 @@ const processOrderItems = (orderItems = []) => {
       item.unit_price_after_discount !== undefined
   );
 
-  if (hasSavedOfferData) {
+  if (!useCurrentCartOffers && hasSavedOfferData) {
     return sourceItems.flatMap((item) =>
       Array.from({ length: item.quantity }, () => ({ ...item, quantity: 1 }))
     );
@@ -152,27 +181,26 @@ const processOrderItems = (orderItems = []) => {
 
   const cartQuantity = units.length;
   let freeQuantity = 0;
+  let halfOffQuantity = 0;
   let offerLabel = "";
-  let halfOff = false;
 
   if (cartQuantity === 3) {
-    halfOff = true;
+    halfOffQuantity = 1;
     offerLabel = "BUY 2, GET 50% OFF YOUR 3RD PIECE!";
-  } else if (cartQuantity === 4) {
-    freeQuantity = 1;
-    offerLabel = "BUY 3, GET 1 FREE!";
-  } else if (cartQuantity >= 5) {
-    freeQuantity = Math.floor((cartQuantity + 2) / 3);
-    offerLabel = `BUY ${cartQuantity}, GET ${freeQuantity} FREE!`;
+  } else if (cartQuantity >= 4) {
+    const offer = getOfferForQuantity(cartQuantity);
+    freeQuantity = offer.freeQuantity;
+    offerLabel = offer.offerLabel;
   }
 
   const cheapestFirst = [...units].sort(
-    (a, b) => a.original_price - b.original_price ||
+    (a, b) =>
+      a.original_price - b.original_price ||
       a._sourceIndex - b._sourceIndex ||
       a._unitIndex - b._unitIndex
   );
 
-  if (halfOff && cheapestFirst[0]) {
+  if (halfOffQuantity > 0 && cheapestFirst[0]) {
     const target = cheapestFirst[0];
     target.final_price = target.original_price * 0.5;
     target.discount_amount = target.original_price - target.final_price;
@@ -190,7 +218,8 @@ const processOrderItems = (orderItems = []) => {
 };
 
 const getOrderTotals = (order) => {
-  const processedItems = processOrderItems(order.items);
+  const useCurrentCartOffers = Number(order.order_id) >= 602;
+  const processedItems = processOrderItems(order.items, order.order_id);
   const calculatedSubtotal = processedItems.reduce(
     (sum, item) =>
       sum + Number(item.final_price || 0) * Number(item.quantity || 1),
@@ -198,7 +227,7 @@ const getOrderTotals = (order) => {
   );
 
   const subtotalValue =
-    order.subtotal_amount !== null && order.subtotal_amount !== undefined
+    !useCurrentCartOffers && order.subtotal_amount !== null && order.subtotal_amount !== undefined
       ? Number(order.subtotal_amount)
       : calculatedSubtotal;
   const subtotal = Number.isFinite(subtotalValue) ? subtotalValue : calculatedSubtotal;
@@ -220,7 +249,7 @@ const getOrderTotals = (order) => {
   const shippingAmount = Number.isFinite(shippingValue) ? shippingValue : 0;
 
   const totalValue =
-    order.total_amount !== null && order.total_amount !== undefined
+    !useCurrentCartOffers && order.total_amount !== null && order.total_amount !== undefined
       ? Number(order.total_amount)
       : subtotalAfterDiscount + shippingAmount;
   const totalAmount = Number.isFinite(totalValue)
